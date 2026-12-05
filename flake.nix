@@ -32,8 +32,8 @@
 
   outputs = { self, nixpkgs-25-11, nixpkgs-26-05-darwin, home-manager-25-11, home-manager-26-05, dotfiles-nvim, llm-agents, ... }@inputs:
     let
-      # The homectl script content.
-      # This is inlined as a plain string so that `builtins.readFile ./bin/homectl`
+      # The hmctl script content.
+      # This is inlined as a plain string so that `builtins.readFile ./bin/hmctl`
       # (and the associated flake source-tree snapshot problems) are never involved
       # when evaluating homeConfigurations, packages, or the activation data.
       #
@@ -44,17 +44,17 @@
       # user was seeing:
       #   "opening file '/nix/store/...-source/bin/homectl': No such file or directory"
       #
-      # bin/homectl on disk remains the convenient copy for direct execution
-      # (`./bin/homectl info`, testing logic changes quickly, etc.). When you
+      # bin/hmctl on disk remains the convenient copy for direct execution
+      # (`./bin/hmctl info`, testing logic changes quickly, etc.). When you
       # modify the behavior, keep the string here and the file in bin/ in sync.
-      homectlScript = ''
+      hmctlScript = ''
         #!/usr/bin/env bash
-        # homectl - NixOS/Darwin-aware Home Manager deployment helper
+        # hmctl - NixOS/Darwin-aware Home Manager deployment helper
         # See plan.md for design. Uses NIX_HOME_MANAGER_CONFIGS_DIR and /etc/nixos-host-info (when present).
         #
         # This is the direct-execution / development copy.
-        # The version that ends up in PATH (via home.packages) and via `nix run .#homectl`
-        # is inlined as a string literal inside flake.nix (homectlScript). This completely
+        # The version that ends up in PATH (via home.packages) and via `nix run .#hmctl`
+        # is inlined as a string literal inside flake.nix (hmctlScript). This completely
         # avoids any flake source-tree / builtins.readFile dependency on this file, which
         # was the source of the "opening file ...-source/bin/homectl" errors during
         # home-manager-generation / checkFilesChanged / darwin fonts activation.
@@ -65,7 +65,7 @@
 
         print_usage() {
           cat <<'EOF'
-        Usage: homectl [--fallback] [--target NAME] {switch|info|generations|target|pull} [args...]
+        Usage: hmctl [--fallback] [--target NAME] {switch|info|generations|target|pull} [args...]
 
           switch [...]   Deploy the detected homeConfiguration
                          (remaining args are passed to home-manager switch)
@@ -76,7 +76,8 @@
 
           --target NAME  Use this homeConfiguration. Unknown names fail; they are not guessed past.
           --fallback     Opt in when detection finds nothing. Headless Linux then selects
-                         linux-x86 and prints a warning. HOMECTL_FALLBACK=1 is the same switch.
+                         linux-x86 and prints a warning. HMCTL_FALLBACK=1 is the same switch.
+                         HOMECTL_FALLBACK is accepted and prints a deprecation warning.
                          Does not override a target that already resolved.
 
         Detection uses /etc/nixos-host-info (if present) + hostname + uname, in order:
@@ -96,7 +97,7 @@
         FLAKE_DIR="''${NIX_HOME_MANAGER_CONFIGS_DIR:-$HOME/src/nix-home-manager}"
 
         if [[ ! -d "$FLAKE_DIR" || ! -f "$FLAKE_DIR/flake.nix" ]]; then
-          echo "homectl: cannot find home-manager flake dir at $FLAKE_DIR (set NIX_HOME_MANAGER_CONFIGS_DIR)" >&2
+          echo "hmctl: cannot find home-manager flake dir at $FLAKE_DIR (set NIX_HOME_MANAGER_CONFIGS_DIR)" >&2
           exit 1
         fi
 
@@ -146,12 +147,21 @@
             --no-update-lock-file 2>/dev/null | tr -d '[]"' | tr ',' '\n' | sed 's/ //g' | sort
         }
 
-        # Flags may appear before or after the subcommand. They are homectl's, not
+        # Flags may appear before or after the subcommand. They are hmctl's, not
         # home-manager's. `--` keeps the rest for the subcommand.
         use_fallback=false
-        case "''${HOMECTL_FALLBACK:-}" in
+        case "''${HMCTL_FALLBACK:-}" in
           1|true|TRUE|yes|YES) use_fallback=true ;;
         esac
+        # HOMECTL_FALLBACK is the previous name. Honor it, but say so.
+        if [[ -n "''${HOMECTL_FALLBACK:-}" ]]; then
+          echo "hmctl: warning: HOMECTL_FALLBACK is deprecated; use HMCTL_FALLBACK" >&2
+          if [[ "$use_fallback" == false ]]; then
+            case "''${HOMECTL_FALLBACK}" in
+              1|true|TRUE|yes|YES) use_fallback=true ;;
+            esac
+          fi
+        fi
         explicit_target=""
         positional=()
         while [[ $# -gt 0 ]]; do
@@ -162,7 +172,7 @@
               ;;
             --target)
               if [[ $# -lt 2 || -z "''${2:-}" ]]; then
-                echo "homectl: --target needs a homeConfiguration name" >&2
+                echo "hmctl: --target needs a homeConfiguration name" >&2
                 exit 1
               fi
               explicit_target="$2"
@@ -171,7 +181,7 @@
             --target=*)
               explicit_target="''${1#*=}"
               if [[ -z "$explicit_target" ]]; then
-                echo "homectl: --target needs a homeConfiguration name" >&2
+                echo "hmctl: --target needs a homeConfiguration name" >&2
                 exit 1
               fi
               shift
@@ -235,25 +245,25 @@
 
         explain_unresolved() {
           if [[ "$explicit_miss" == true ]]; then
-            echo "homectl: --target '$explicit_target' is not a homeConfiguration." >&2
+            echo "hmctl: --target '$explicit_target' is not a homeConfiguration." >&2
           elif [[ ! -f "$HOST_INFO_FILE" ]]; then
-            echo "homectl: $HOST_INFO_FILE is missing, so ROLE is unset." >&2
-            echo "homectl: an unresolved target means this host did not declare how it is used." >&2
+            echo "hmctl: $HOST_INFO_FILE is missing, so ROLE is unset." >&2
+            echo "hmctl: an unresolved target means this host did not declare how it is used." >&2
           elif [[ -z "$role" ]]; then
-            echo "homectl: $HOST_INFO_FILE has no ROLE." >&2
-            echo "homectl: an unresolved target means this host did not declare how it is used." >&2
+            echo "hmctl: $HOST_INFO_FILE has no ROLE." >&2
+            echo "hmctl: an unresolved target means this host did not declare how it is used." >&2
           else
-            echo "homectl: role='$role' is set, but it did not select a homeConfiguration." >&2
+            echo "hmctl: role='$role' is set, but it did not select a homeConfiguration." >&2
           fi
           echo "Fix:" >&2
           echo "  - declare my.host.role in nixos-configs (server for a headless host), rebuild, and re-run" >&2
-          echo "  - or pass an explicit target:  homectl switch --target linux-x86" >&2
-          echo "  - or opt into the headless default for this run only:  homectl switch --fallback" >&2
-          echo "    (HOMECTL_FALLBACK=1 is the same switch)" >&2
+          echo "  - or pass an explicit target:  hmctl switch --target linux-x86" >&2
+          echo "  - or opt into the headless default for this run only:  hmctl switch --fallback" >&2
+          echo "    (HMCTL_FALLBACK=1 is the same switch; HOMECTL_FALLBACK still works, with a warning)" >&2
         }
 
         print_no_target() {
-          echo "homectl: no matching home-manager target found" >&2
+          echo "hmctl: no matching home-manager target found" >&2
           echo "  hostname=$hostname" >&2
           echo "  flake_target=''${flake_target:-}" >&2
           echo "  desktop_environment=$desktop_environment" >&2
@@ -267,16 +277,16 @@
         }
 
         warn_fallback() {
-          echo "homectl: warning: no resolvable target; --fallback selected '$target'" >&2
+          echo "hmctl: warning: no resolvable target; --fallback selected '$target'" >&2
           if [[ ! -f "$HOST_INFO_FILE" ]]; then
-            echo "homectl: warning: $HOST_INFO_FILE is missing (no ROLE). Declare my.host.role in nixos-configs." >&2
+            echo "hmctl: warning: $HOST_INFO_FILE is missing (no ROLE). Declare my.host.role in nixos-configs." >&2
           elif [[ -z "$role" ]]; then
-            echo "homectl: warning: $HOST_INFO_FILE has no ROLE. Declare my.host.role in nixos-configs." >&2
+            echo "hmctl: warning: $HOST_INFO_FILE has no ROLE. Declare my.host.role in nixos-configs." >&2
           fi
         }
 
         # State for "current implemented"
-        STATE_DIR="''${XDG_STATE_HOME:-$HOME/.local/state}/homectl"
+        STATE_DIR="''${XDG_STATE_HOME:-$HOME/.local/state}/hmctl"
         STATE_TARGET="$STATE_DIR/last-target"
 
         if [[ $# -eq 0 ]]; then
@@ -295,7 +305,7 @@
             if [[ "$used_fallback" == true ]]; then
               warn_fallback
             fi
-            echo "homectl: using target '$target'"
+            echo "hmctl: using target '$target'"
             mkdir -p "$STATE_DIR"
             echo "$target" > "$STATE_TARGET"
             exec home-manager switch --flake "$FLAKE_DIR#$target" "$@"
@@ -338,11 +348,11 @@
             echo "$target"
             ;;
           pull)
-            echo "homectl: git pull origin master in $FLAKE_DIR"
+            echo "hmctl: git pull origin master in $FLAKE_DIR"
             (cd "$FLAKE_DIR" && git pull origin master "$@")
             ;;
           *)
-            echo "homectl: unknown command '$cmd'" >&2
+            echo "hmctl: unknown command '$cmd'" >&2
             print_usage >&2
             exit 1
             ;;
@@ -350,14 +360,28 @@
 
       '';
 
-      # homectl packages (defined early so we can pass to home configs for PATH installation)
-      homectlFor = system:
+      # hmctl packages (defined early so we can pass to home configs for PATH installation)
+      hmctlFor = system:
         let
           p = if system == "x86_64-linux"
               then import nixpkgs-25-11 { inherit system; config.allowUnfree = true; }
               else import nixpkgs-26-05-darwin { inherit system; config.allowUnfree = true; };
         in
-          p.writeShellScriptBin "homectl" homectlScript;
+          p.writeShellScriptBin "hmctl" hmctlScript;
+
+      # Deprecated `nix run .#homectl` only. Not a package, so it is not
+      # installed onto PATH (systemd-homed already owns that name).
+      hmctlAliasFor = system:
+        let
+          p = if system == "x86_64-linux"
+              then import nixpkgs-25-11 { inherit system; config.allowUnfree = true; }
+              else import nixpkgs-26-05-darwin { inherit system; config.allowUnfree = true; };
+          hmctl = hmctlFor system;
+        in
+          p.writeShellScript "homectl" ''
+            echo "homectl: deprecated; use hmctl (systemd-homed owns homectl on NixOS)" >&2
+            exec ${hmctl}/bin/hmctl "$@"
+          '';
 
       mkHome = { nixpkgs', home-manager', system, username, modules ? [], enablePersonal ? true }:
         home-manager'.lib.homeManagerConfiguration {
@@ -379,7 +403,7 @@
             inherit username;
             inherit dotfiles-nvim;
             inherit llm-agents;
-            homectl = homectlFor system;
+            hmctl = hmctlFor system;
             inherit enablePersonal;
           };
           modules = modules ++ [
@@ -468,14 +492,15 @@
         };
       };
 
-      # homectl - the deployment helper (switch/info/generations + auto target selection from /etc/nixos-host-info + hostname)
-      # Exposed so `nix run .#homectl switch` (or from remote) works, and installable into profile for PATH.
-      # The script body is inlined above (homectlScript) precisely so that no
+      # hmctl - the deployment helper (switch/info/generations + auto target selection from /etc/nixos-host-info + hostname)
+      # Exposed so `nix run .#hmctl switch` (or from remote) works, and installable into profile for PATH.
+      # `nix run .#homectl` is a deprecated alias app (warning, then exec hmctl). It is not a package.
+      # The script body is inlined above (hmctlScript) precisely so that no
       # `builtins.readFile ./bin/...` or source path from the flake root ever
       # participates in home-manager-generation / activation data evaluation.
       packages = {
-        x86_64-linux.homectl = homectlFor "x86_64-linux";
-        x86_64-darwin.homectl = homectlFor "x86_64-darwin";
+        x86_64-linux.hmctl = hmctlFor "x86_64-linux";
+        x86_64-darwin.hmctl = hmctlFor "x86_64-darwin";
 
         # Portable CLI docker image (headless profile parity for gshell portable shell).
         # The sister repo ~/src/gshell (starts on its own master) provides the Dockerfile,
@@ -525,7 +550,7 @@
               gshellEntrypoint
               # The full home-manager activation + profile for this CLI-only config.
               # Brings zsh + starship + tmux + nvim (with baked dotfiles.nvim) + all
-              # home.packages (global python+poetry+metpy etc., network tools, homectl, etc.).
+              # home.packages (global python+poetry+metpy etc., network tools, hmctl, etc.).
               dockerHome.activationPackage
             ];
 
@@ -587,13 +612,22 @@
       };
 
       apps = {
+        x86_64-linux.hmctl = {
+          type = "app";
+          program = self.packages.x86_64-linux.hmctl + "/bin/hmctl";
+        };
+        x86_64-darwin.hmctl = {
+          type = "app";
+          program = self.packages.x86_64-darwin.hmctl + "/bin/hmctl";
+        };
+        # Deprecated name. Not installed by Home Manager.
         x86_64-linux.homectl = {
           type = "app";
-          program = self.packages.x86_64-linux.homectl + "/bin/homectl";
+          program = "${hmctlAliasFor "x86_64-linux"}";
         };
         x86_64-darwin.homectl = {
           type = "app";
-          program = self.packages.x86_64-darwin.homectl + "/bin/homectl";
+          program = "${hmctlAliasFor "x86_64-darwin"}";
         };
       };
     };
