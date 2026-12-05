@@ -81,16 +81,15 @@
 
         Detection uses /etc/nixos-host-info (if present) + hostname + uname, in order:
           1. --target
-          2. HOME_MANAGER_TARGET, when it names a homeConfiguration
-          3. FLAKE_TARGET, only when it also names a homeConfiguration
+          2. FLAKE_TARGET, only when it also names a homeConfiguration
              (nixctl uses FLAKE_TARGET as the NixOS attr; pleiades matches both)
-          4. exact hostname match
-          5. Darwin → osx-intel (darwin-intel is explicit-only)
-          6. graphical desktop_environment → linux-x86-desktop
-          7. role=server → linux-x86
+          3. exact hostname match
+          4. Darwin → osx-intel (darwin-intel is explicit-only)
+          5. graphical desktop_environment → linux-x86-desktop
+          6. role=server → linux-x86
         No match fails the switch. That is a missing host declaration, not a guess:
-        declare my.host.role / my.host.homeManagerTarget in nixos-configs, pass
-        --target, or pass --fallback. linux-x86-docker is explicit-only.
+        declare my.host.role in nixos-configs, pass --target, or pass --fallback.
+        linux-x86-docker is explicit-only.
         EOF
         }
 
@@ -109,7 +108,6 @@
         desktop_environment="none"
         role=""
         flake_target=""
-        home_manager_target=""
         if [[ -f "$HOST_INFO_FILE" ]]; then
           while IFS='=' read -r key value || [[ -n "$key" ]]; do
             key="''${key// /}"
@@ -121,9 +119,6 @@
               desktop_environment|desktopenvironment) desktop_environment="$value" ;;
               role) role="$value" ;;
               flake_target|flaketarget) flake_target="$value" ;;
-              # Dedicated Home Manager attr. Distinct from FLAKE_TARGET, which
-              # nixos-configs uses as the NixOS configuration name for nixctl.
-              home_manager_target|homemanagertarget) home_manager_target="$value" ;;
             esac
           done < "$HOST_INFO_FILE"
         fi
@@ -202,10 +197,8 @@
         used_fallback=false
         explicit_miss=false
 
-        # Explicit homeConfiguration name wins. HOME_MANAGER_TARGET is the
-        # dedicated key (nixos-configs guests set it to linux-x86). FLAKE_TARGET
-        # is the NixOS flake attr for nixctl and is only accepted here when it
-        # also names a homeConfiguration (pleiades, or an explicit override).
+        # --target wins. FLAKE_TARGET is the NixOS flake attr for nixctl and is
+        # only accepted here when it also names a homeConfiguration (pleiades).
         # role=server is the declared headless mapping. An unset role is not guessed.
         if [[ -n "$explicit_target" ]]; then
           if has_target "$explicit_target"; then
@@ -213,8 +206,6 @@
           else
             explicit_miss=true
           fi
-        elif [[ -n "$home_manager_target" ]] && has_target "$home_manager_target"; then
-          target="$home_manager_target"
         elif [[ -n "$flake_target" ]] && has_target "$flake_target"; then
           target="$flake_target"
         elif has_target "$hostname"; then
@@ -255,7 +246,7 @@
             echo "homectl: role='$role' is set, but it did not select a homeConfiguration." >&2
           fi
           echo "Fix:" >&2
-          echo "  - declare my.host.role and/or my.host.homeManagerTarget in nixos-configs, rebuild, and re-run" >&2
+          echo "  - declare my.host.role in nixos-configs (server for a headless host), rebuild, and re-run" >&2
           echo "  - or pass an explicit target:  homectl switch --target linux-x86" >&2
           echo "  - or opt into the headless default for this run only:  homectl switch --fallback" >&2
           echo "    (HOMECTL_FALLBACK=1 is the same switch)" >&2
@@ -264,7 +255,6 @@
         print_no_target() {
           echo "homectl: no matching home-manager target found" >&2
           echo "  hostname=$hostname" >&2
-          echo "  home_manager_target=''${home_manager_target:-}" >&2
           echo "  flake_target=''${flake_target:-}" >&2
           echo "  desktop_environment=$desktop_environment" >&2
           echo "  role=''${role:-}" >&2
@@ -279,9 +269,9 @@
         warn_fallback() {
           echo "homectl: warning: no resolvable target; --fallback selected '$target'" >&2
           if [[ ! -f "$HOST_INFO_FILE" ]]; then
-            echo "homectl: warning: $HOST_INFO_FILE is missing (no ROLE). Declare my.host.role / my.host.homeManagerTarget in nixos-configs." >&2
-          elif [[ -z "$role" && -z "$home_manager_target" ]]; then
-            echo "homectl: warning: $HOST_INFO_FILE has no ROLE. Declare my.host.role / my.host.homeManagerTarget in nixos-configs." >&2
+            echo "homectl: warning: $HOST_INFO_FILE is missing (no ROLE). Declare my.host.role in nixos-configs." >&2
+          elif [[ -z "$role" ]]; then
+            echo "homectl: warning: $HOST_INFO_FILE has no ROLE. Declare my.host.role in nixos-configs." >&2
           fi
         }
 
@@ -317,7 +307,6 @@
             echo "flake_dir: $FLAKE_DIR"
             echo "detected_target: ''${target:-<none>}"
             echo "hostname: $hostname"
-            echo "home_manager_target: ''${home_manager_target:-}"
             echo "flake_target: ''${flake_target:-}"
             echo "desktop_environment: $desktop_environment"
             echo "role: ''${role:-}"
