@@ -28,7 +28,7 @@
   #   manual `xattr -cr ~/Applications/Obsidian.app` you would otherwise have to run
   #   for apps that macOS marks as "damaged".
   #   Because this lives in a Home Manager activation, it runs automatically as part
-  #   of `home-manager switch` — and therefore also as part of `homectl switch`.
+  #   of `home-manager switch` — and therefore also as part of `hmctl switch`.
   #
   # Result: apps declared in modules/desktop/common.nix (obsidian, signal-desktop,
   # vscodium, wezterm, etc.) will appear as symlinks in ~/Applications after a switch
@@ -55,7 +55,7 @@
           ln -sfn "$app" "$target"
           # Clear macOS quarantine attribute so the app doesn't appear "damaged".
           # This makes the xattr step automatic as part of every switch (including
-          # via homectl switch, which just invokes home-manager switch).
+          # via hmctl switch, which just invokes home-manager switch).
           xattr -cr "$target" 2>/dev/null || true
         fi
       done

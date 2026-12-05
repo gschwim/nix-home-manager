@@ -1,4 +1,4 @@
-{ config, pkgs, lib, username, dotfiles-nvim, homectl, enablePersonal ? true, ... }:
+{ config, pkgs, lib, username, dotfiles-nvim, hmctl, enablePersonal ? true, ... }:
 
 {
   imports = [
@@ -121,7 +121,7 @@
   };
 
   # Tiny convenience for the two (now three) path variables that helper scripts
-  # (homectl, update checkers, custom automation, etc.) rely on.
+  # (hmctl, update checkers, custom automation, etc.) rely on.
   home.packages = [
     (pkgs.writeShellScriptBin "hm-paths" ''
       echo "NIX_HOME_MANAGER_FLAKE=$NIX_HOME_MANAGER_FLAKE"
@@ -129,10 +129,11 @@
       echo "NIXOS_CONFIGS_DIR=$NIXOS_CONFIGS_DIR"
     '')
 
-    # homectl - installed into PATH after switch so it's always available for
-    # easy `homectl switch` / info / generations on this machine.
-    # Passed from the flake (homectlFor) so we don't rely on source tree paths
+    # hmctl - installed into PATH after switch so it's always available for
+    # easy `hmctl switch` / info / generations on this machine.
+    # The binary name is hmctl only. systemd-homed already owns homectl.
+    # Passed from the flake (hmctlFor) so we don't rely on source tree paths
     # during evaluation (avoids issues with dirty/untracked files in flakes).
-    homectl
+    hmctl
   ];
 }

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# homectl - NixOS/Darwin-aware Home Manager deployment helper
+# hmctl - NixOS/Darwin-aware Home Manager deployment helper
 # See plan.md for design. Uses NIX_HOME_MANAGER_CONFIGS_DIR and /etc/nixos-host-info (when present).
 #
 # This is the direct-execution / development copy.
-# The version that ends up in PATH (via home.packages) and via `nix run .#homectl`
-# is inlined as a string literal inside flake.nix (homectlScript). This completely
+# The version that ends up in PATH (via home.packages) and via `nix run .#hmctl`
+# is inlined as a string literal inside flake.nix (hmctlScript). This completely
 # avoids any flake source-tree / builtins.readFile dependency on this file, which
 # was the source of the "opening file ...-source/bin/homectl" errors during
 # home-manager-generation / checkFilesChanged / darwin fonts activation.
@@ -15,7 +15,7 @@ set -euo pipefail
 
 print_usage() {
   cat <<'EOF'
-Usage: homectl [--fallback] [--target NAME] {switch|info|generations|target|pull} [args...]
+Usage: hmctl [--fallback] [--target NAME] {switch|info|generations|target|pull} [args...]
 
   switch [...]   Deploy the detected homeConfiguration
                  (remaining args are passed to home-manager switch)
@@ -26,7 +26,8 @@ Usage: homectl [--fallback] [--target NAME] {switch|info|generations|target|pull
 
   --target NAME  Use this homeConfiguration. Unknown names fail; they are not guessed past.
   --fallback     Opt in when detection finds nothing. Headless Linux then selects
-                 linux-x86 and prints a warning. HOMECTL_FALLBACK=1 is the same switch.
+                 linux-x86 and prints a warning. HMCTL_FALLBACK=1 is the same switch.
+                 HOMECTL_FALLBACK is accepted and prints a deprecation warning.
                  Does not override a target that already resolved.
 
 Detection uses /etc/nixos-host-info (if present) + hostname + uname, in order:
@@ -46,7 +47,7 @@ EOF
 FLAKE_DIR="${NIX_HOME_MANAGER_CONFIGS_DIR:-$HOME/src/nix-home-manager}"
 
 if [[ ! -d "$FLAKE_DIR" || ! -f "$FLAKE_DIR/flake.nix" ]]; then
-  echo "homectl: cannot find home-manager flake dir at $FLAKE_DIR (set NIX_HOME_MANAGER_CONFIGS_DIR)" >&2
+  echo "hmctl: cannot find home-manager flake dir at $FLAKE_DIR (set NIX_HOME_MANAGER_CONFIGS_DIR)" >&2
   exit 1
 fi
 
@@ -96,12 +97,21 @@ list_targets() {
     --no-update-lock-file 2>/dev/null | tr -d '[]"' | tr ',' '\n' | sed 's/ //g' | sort
 }
 
-# Flags may appear before or after the subcommand. They are homectl's, not
+# Flags may appear before or after the subcommand. They are hmctl's, not
 # home-manager's. `--` keeps the rest for the subcommand.
 use_fallback=false
-case "${HOMECTL_FALLBACK:-}" in
+case "${HMCTL_FALLBACK:-}" in
   1|true|TRUE|yes|YES) use_fallback=true ;;
 esac
+# HOMECTL_FALLBACK is the previous name. Honor it, but say so.
+if [[ -n "${HOMECTL_FALLBACK:-}" ]]; then
+  echo "hmctl: warning: HOMECTL_FALLBACK is deprecated; use HMCTL_FALLBACK" >&2
+  if [[ "$use_fallback" == false ]]; then
+    case "${HOMECTL_FALLBACK}" in
+      1|true|TRUE|yes|YES) use_fallback=true ;;
+    esac
+  fi
+fi
 explicit_target=""
 positional=()
 while [[ $# -gt 0 ]]; do
@@ -112,7 +122,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --target)
       if [[ $# -lt 2 || -z "${2:-}" ]]; then
-        echo "homectl: --target needs a homeConfiguration name" >&2
+        echo "hmctl: --target needs a homeConfiguration name" >&2
         exit 1
       fi
       explicit_target="$2"
@@ -121,7 +131,7 @@ while [[ $# -gt 0 ]]; do
     --target=*)
       explicit_target="${1#*=}"
       if [[ -z "$explicit_target" ]]; then
-        echo "homectl: --target needs a homeConfiguration name" >&2
+        echo "hmctl: --target needs a homeConfiguration name" >&2
         exit 1
       fi
       shift
@@ -185,25 +195,25 @@ fi
 
 explain_unresolved() {
   if [[ "$explicit_miss" == true ]]; then
-    echo "homectl: --target '$explicit_target' is not a homeConfiguration." >&2
+    echo "hmctl: --target '$explicit_target' is not a homeConfiguration." >&2
   elif [[ ! -f "$HOST_INFO_FILE" ]]; then
-    echo "homectl: $HOST_INFO_FILE is missing, so ROLE is unset." >&2
-    echo "homectl: an unresolved target means this host did not declare how it is used." >&2
+    echo "hmctl: $HOST_INFO_FILE is missing, so ROLE is unset." >&2
+    echo "hmctl: an unresolved target means this host did not declare how it is used." >&2
   elif [[ -z "$role" ]]; then
-    echo "homectl: $HOST_INFO_FILE has no ROLE." >&2
-    echo "homectl: an unresolved target means this host did not declare how it is used." >&2
+    echo "hmctl: $HOST_INFO_FILE has no ROLE." >&2
+    echo "hmctl: an unresolved target means this host did not declare how it is used." >&2
   else
-    echo "homectl: role='$role' is set, but it did not select a homeConfiguration." >&2
+    echo "hmctl: role='$role' is set, but it did not select a homeConfiguration." >&2
   fi
   echo "Fix:" >&2
   echo "  - declare my.host.role in nixos-configs (server for a headless host), rebuild, and re-run" >&2
-  echo "  - or pass an explicit target:  homectl switch --target linux-x86" >&2
-  echo "  - or opt into the headless default for this run only:  homectl switch --fallback" >&2
-  echo "    (HOMECTL_FALLBACK=1 is the same switch)" >&2
+  echo "  - or pass an explicit target:  hmctl switch --target linux-x86" >&2
+  echo "  - or opt into the headless default for this run only:  hmctl switch --fallback" >&2
+  echo "    (HMCTL_FALLBACK=1 is the same switch; HOMECTL_FALLBACK still works, with a warning)" >&2
 }
 
 print_no_target() {
-  echo "homectl: no matching home-manager target found" >&2
+  echo "hmctl: no matching home-manager target found" >&2
   echo "  hostname=$hostname" >&2
   echo "  flake_target=${flake_target:-}" >&2
   echo "  desktop_environment=$desktop_environment" >&2
@@ -217,16 +227,16 @@ print_no_target() {
 }
 
 warn_fallback() {
-  echo "homectl: warning: no resolvable target; --fallback selected '$target'" >&2
+  echo "hmctl: warning: no resolvable target; --fallback selected '$target'" >&2
   if [[ ! -f "$HOST_INFO_FILE" ]]; then
-    echo "homectl: warning: $HOST_INFO_FILE is missing (no ROLE). Declare my.host.role in nixos-configs." >&2
+    echo "hmctl: warning: $HOST_INFO_FILE is missing (no ROLE). Declare my.host.role in nixos-configs." >&2
   elif [[ -z "$role" ]]; then
-    echo "homectl: warning: $HOST_INFO_FILE has no ROLE. Declare my.host.role in nixos-configs." >&2
+    echo "hmctl: warning: $HOST_INFO_FILE has no ROLE. Declare my.host.role in nixos-configs." >&2
   fi
 }
 
 # State for "current implemented"
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/homectl"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hmctl"
 STATE_TARGET="$STATE_DIR/last-target"
 
 if [[ $# -eq 0 ]]; then
@@ -245,7 +255,7 @@ case "$cmd" in
     if [[ "$used_fallback" == true ]]; then
       warn_fallback
     fi
-    echo "homectl: using target '$target'"
+    echo "hmctl: using target '$target'"
     mkdir -p "$STATE_DIR"
     echo "$target" > "$STATE_TARGET"
     exec home-manager switch --flake "$FLAKE_DIR#$target" "$@"
@@ -288,11 +298,11 @@ case "$cmd" in
     echo "$target"
     ;;
   pull)
-    echo "homectl: git pull origin master in $FLAKE_DIR"
+    echo "hmctl: git pull origin master in $FLAKE_DIR"
     (cd "$FLAKE_DIR" && git pull origin master "$@")
     ;;
   *)
-    echo "homectl: unknown command '$cmd'" >&2
+    echo "hmctl: unknown command '$cmd'" >&2
     print_usage >&2
     exit 1
     ;;

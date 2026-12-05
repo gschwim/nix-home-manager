@@ -28,7 +28,7 @@ home-manager switch --flake .#osx-intel
 home-manager switch --flake .#darwin-intel
 ```
 
-> **Note:** `bin/homectl` (and any new files referenced by `builtins.readFile` or relative paths inside `flake.nix`) must be tracked by git. Run `git add bin/homectl` (and `git commit` if you want a clean tree) before the first `home-manager switch --flake` or `nix run` after introducing/changing it. Otherwise Nix's flake source filtering will produce a `*-source` tree that lacks the file, leading to "opening file '/nix/store/...-source/bin/homectl': No such file or directory" during activation (the same class of error previously seen with the update checker script).
+> **Note:** `bin/hmctl` (and any new files referenced by `builtins.readFile` or relative paths inside `flake.nix`) must be tracked by git. Run `git add bin/hmctl` (and `git commit` if you want a clean tree) before the first `home-manager switch --flake` or `nix run` after introducing/changing it. Otherwise Nix's flake source filtering will produce a `*-source` tree that lacks the file, leading to "opening file '/nix/store/...-source/bin/hmctl': No such file or directory" during activation (the same class of error previously seen with the update checker script).
 
 ### On Linux (Ubuntu or NixOS)
 
@@ -50,7 +50,7 @@ docker run --rm -it -v $HOME/.local/gshell-home:/home/nixuser gshell
 
 The full Dockerfile, publish flow, compose examples etc. live in the sister repo at `~/src/gshell` (starts on its own master; it pins this flake to consume the image attr).
 
-Or, once deployed, use the `homectl` helper (installed into PATH and also available via `nix run`):
+Or, once deployed, use the `hmctl` helper (installed into PATH and also available via `nix run`):
 
 ```bash
 # Detects a target from /etc/nixos-host-info + hostname (or uname on darwin).
@@ -58,17 +58,17 @@ Or, once deployed, use the `homectl` helper (installed into PATH and also availa
 # hostname, Darwin → osx-intel, graphical Linux → linux-x86-desktop,
 # role=server → linux-x86.
 # No match fails. An unset role is a missing declaration, not a guess.
-homectl switch
+hmctl switch
 
 # One-shot explicit target, or the opt-in headless default (prints a warning).
-homectl switch --target linux-x86
-homectl switch --fallback          # same as HOMECTL_FALLBACK=1
+hmctl switch --target linux-x86
+hmctl switch --fallback          # same as HMCTL_FALLBACK=1 (HOMECTL_FALLBACK still works, with a warning)
 
 # Show detected / current implemented target + flake info
-homectl info
+hmctl info
 
 # List generations (wraps home-manager generations)
-homectl generations
+hmctl generations
 ```
 
 After a switch you may see various activation messages (font cache, bat cache rebuild, etc.). 
@@ -304,7 +304,7 @@ The previous shell-launched bg job approach has been removed. Checks happen via 
 
 ## Deferred Work (TODOs)
 
-- **NixOS (and Darwin) host target detection for home-manager deployment**: Implemented as `homectl` (in `bin/homectl`, exposed via flake apps/packages, installed into PATH). `homectl switch` resolves a target from `--target`, then `/etc/nixos-host-info`: `FLAKE_TARGET` only if that name is a homeConfiguration, then hostname, then Darwin → `osx-intel`, graphical Linux → `linux-x86-desktop`, `role=server` → `linux-x86`. No match fails and tells you to declare `my.host.role` in nixos-configs, pass `--target`, or opt in with `--fallback` / `HOMECTL_FALLBACK=1` (headless Linux then uses `linux-x86` and prints a warning). `linux-x86-docker` and `darwin-intel` are explicit-only. Also provides `homectl info` and `homectl generations`. (The old generic "hm-deploy" description is superseded.)
+- **NixOS (and Darwin) host target detection for home-manager deployment**: Implemented as `hmctl` (in `bin/hmctl`, exposed via flake apps/packages, installed into PATH). `hmctl switch` resolves a target from `--target`, then `/etc/nixos-host-info`: `FLAKE_TARGET` only if that name is a homeConfiguration, then hostname, then Darwin → `osx-intel`, graphical Linux → `linux-x86-desktop`, `role=server` → `linux-x86`. No match fails and tells you to declare `my.host.role` in nixos-configs, pass `--target`, or opt in with `--fallback` / `HMCTL_FALLBACK=1` (headless Linux then uses `linux-x86` and prints a warning). `linux-x86-docker` and `darwin-intel` are explicit-only. Also provides `hmctl info` and `hmctl generations`. (The old generic "hm-deploy" description is superseded.)
 
 - **Personal systemd user units for repo housekeeping** (the `check-nix-repos*` services/timer): These are best-effort oneshot units. The bare `systemctl --user status` command only shows a high-level summary of the user manager and typically only surfaces *failing* units. Healthy oneshot services and their timers do not appear there. Use `systemctl --user list-units | grep check-nix`, `systemctl --user status check-nix-repos.timer`, `systemctl --user list-timers`, and `journalctl --user -u check-nix-repos*` to inspect them. The units are deliberately made to always succeed (exit 0) so they never degrade the user session.
 - **Bootstrap story**: The old `install` + `lib.sh` scripts are deprecated. A clean, modern way to bootstrap a brand new machine from scratch is a planned future improvement.
