@@ -61,11 +61,11 @@
     "dotfiles-nvim": {
       "flake": false,
       "locked": {
-        "lastModified": 1747698005,
-        "narHash": "sha256-e/Pbrh0+SaHEx32HcLwEFZ3qYwuTKNmcTB+eUEIRRgY=",
+        "lastModified": 1783650549,
+        "narHash": "sha256-FfP+Tnk2RjnWUpnaKBdxm05O51V5f/7aedib3bfxhXU=",
         "owner": "gschwim",
         "repo": "dotfiles.nvim",
-        "rev": "eccc21818436e53a9b0ed2465d388eb3ddb76ca0",
+        "rev": "a25762e78c30e20cd71580894d1cc406582f5914",
         "type": "github"
       },
       "original": {
