@@ -53,8 +53,9 @@ The full Dockerfile, publish flow, compose examples etc. live in the sister repo
 Or, once deployed, use the `homectl` helper (installed into PATH and also available via `nix run`):
 
 ```bash
-# Auto-detects target from /etc/nixos-host-info + hostname (or uname on darwin)
-# and does the switch from the flake in NIX_HOME_MANAGER_CONFIGS_DIR.
+# Auto-detects target from /etc/nixos-host-info + hostname (or uname on darwin).
+# Headless Linux with no desktop (role=server, or role unset) selects linux-x86.
+# Explicit HOME_MANAGER_TARGET / FLAKE_TARGET and hostname matches still win.
 homectl switch
 
 # Show detected / current implemented target + flake info
@@ -297,7 +298,7 @@ The previous shell-launched bg job approach has been removed. Checks happen via 
 
 ## Deferred Work (TODOs)
 
-- **NixOS (and Darwin) host target detection for home-manager deployment**: Implemented as `homectl` (in `bin/homectl`, exposed via flake apps/packages, installed into PATH). `homectl switch` deploys using auto-detected target from /etc/nixos-host-info (hostname first, then desktop_environment/role + OS) or uname/hostname fallback. Also provides `homectl info` and `homectl generations`. See the plan in the session notes + usage examples above. (The old generic "hm-deploy" description is superseded.)
+- **NixOS (and Darwin) host target detection for home-manager deployment**: Implemented as `homectl` (in `bin/homectl`, exposed via flake apps/packages, installed into PATH). `homectl switch` deploys using `/etc/nixos-host-info` when present: `HOME_MANAGER_TARGET`, then `FLAKE_TARGET` if that name is a homeConfiguration, then hostname, then desktop/role + OS. Headless Linux (`role=server`, or role unset and `desktop_environment=none`) selects `linux-x86`. Graphical Linux selects `linux-x86-desktop`. Darwin defaults to `osx-intel`. `linux-x86-docker` and `darwin-intel` are explicit-only. Also provides `homectl info` and `homectl generations`. (The old generic "hm-deploy" description is superseded.)
 
 - **Personal systemd user units for repo housekeeping** (the `check-nix-repos*` services/timer): These are best-effort oneshot units. The bare `systemctl --user status` command only shows a high-level summary of the user manager and typically only surfaces *failing* units. Healthy oneshot services and their timers do not appear there. Use `systemctl --user list-units | grep check-nix`, `systemctl --user status check-nix-repos.timer`, `systemctl --user list-timers`, and `journalctl --user -u check-nix-repos*` to inspect them. The units are deliberately made to always succeed (exit 0) so they never degrade the user session.
 - **Bootstrap story**: The old `install` + `lib.sh` scripts are deprecated. A clean, modern way to bootstrap a brand new machine from scratch is a planned future improvement.

@@ -25,11 +25,14 @@ Usage: homectl {switch|info|generations|target|pull} [args...]
   pull           git pull origin master in the nix-home-manager repo (NIX_HOME_MANAGER_CONFIGS_DIR)
 
 Detects using /etc/nixos-host-info (if present) + hostname + uname.
-Highest priority: explicit flake_target (or FLAKE_TARGET) from host-info if it matches a target.
-Then exact hostname match in homeConfigurations.
-Falls back to desktop/role + OS logic (linux-x86-desktop / linux-x86).
-On darwin we now default to osx-intel (desktop apps) for typical laptops;
-darwin-intel (minimal) is legacy and only selected via explicit match or FLAKE_TARGET.
+Highest priority: HOME_MANAGER_TARGET, then flake_target / FLAKE_TARGET,
+if that name is a homeConfiguration. FLAKE_TARGET is also the NixOS flake
+attr (nixctl); it only wins here when it names a homeConfiguration too
+(pleiades). Then exact hostname match.
+Then darwin → osx-intel; a graphical Linux desktop_environment →
+linux-x86-desktop. Headless Linux (role=server, or role unset, as on
+cattle guests with no host-info file) → linux-x86.
+linux-x86-docker and darwin-intel are explicit-only.
 EOF
 }
 
@@ -48,6 +51,7 @@ hostname=""
 desktop_environment="none"
 role=""
 flake_target=""
+home_manager_target=""
 if [[ -f "$HOST_INFO_FILE" ]]; then
   while IFS='=' read -r key value || [[ -n "$key" ]]; do
     key="${key// /}"
@@ -59,6 +63,9 @@ if [[ -f "$HOST_INFO_FILE" ]]; then
       desktop_environment|desktopenvironment) desktop_environment="$value" ;;
       role) role="$value" ;;
       flake_target|flaketarget) flake_target="$value" ;;
+      # Dedicated Home Manager attr. Distinct from FLAKE_TARGET, which
+      # nixos-configs uses as the NixOS configuration name for nixctl.
+      home_manager_target|homemanagertarget) home_manager_target="$value" ;;
     esac
   done < "$HOST_INFO_FILE"
 fi
@@ -88,10 +95,13 @@ list_targets() {
     --no-update-lock-file 2>/dev/null | tr -d '[]"' | tr ',' '\n' | sed 's/ //g' | sort
 }
 
-# Explicit FLAKE_TARGET (or flake_target) from /etc/nixos-host-info takes highest priority.
-# This allows the nixos-configs (or equivalent) side to declare the exact homeConfiguration
-# attr to use for this machine.
-if [[ -n "$flake_target" ]] && has_target "$flake_target"; then
+# Explicit homeConfiguration name wins. HOME_MANAGER_TARGET is the
+# dedicated key (nixos-configs guests set it to linux-x86). FLAKE_TARGET
+# is the NixOS flake attr for nixctl and is only accepted here when it
+# also names a homeConfiguration (pleiades, or an explicit override).
+if [[ -n "$home_manager_target" ]] && has_target "$home_manager_target"; then
+  target="$home_manager_target"
+elif [[ -n "$flake_target" ]] && has_target "$flake_target"; then
   target="$flake_target"
 # 1. Hostname match (cross platform, most specific)
 elif has_target "$hostname"; then
@@ -110,7 +120,12 @@ elif $is_darwin; then
   # and we're deprecating the minimal path for typical laptops.)
 elif [[ "$desktop_environment" != "none" ]]; then
   target="linux-x86-desktop"
-elif [[ "$role" == "server" ]]; then
+elif [[ "$role" == "server" || "$(uname -s)" == "Linux" ]]; then
+  # Headless Linux. role=server is the explicit nixos-configs mapping
+  # (iris, and cattle guests). An unset role is the same shape: no desktop
+  # environment and no host-info file, which is how web01/grokhq01 present
+  # today. linux-x86 is the CLI profile for the real user (schwim).
+  # linux-x86-docker is the portable nixuser image and stays explicit-only.
   target="linux-x86"
 else
   target=""
@@ -133,6 +148,7 @@ case "$cmd" in
     if [[ -z "$target" ]]; then
       echo "homectl: no matching home-manager target found" >&2
       echo "  hostname=$hostname" >&2
+      echo "  home_manager_target=${home_manager_target:-}" >&2
       echo "  flake_target=${flake_target:-}" >&2
       echo "  desktop_environment=$desktop_environment" >&2
       echo "  role=$role" >&2
@@ -151,6 +167,7 @@ case "$cmd" in
     echo "flake_dir: $FLAKE_DIR"
     echo "detected_target: ${target:-<none>}"
     echo "hostname: $hostname"
+    echo "home_manager_target: ${home_manager_target:-}"
     echo "flake_target: ${flake_target:-}"
     echo "desktop_environment: $desktop_environment"
     echo "role: $role"
