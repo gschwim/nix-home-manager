@@ -52,28 +52,45 @@
         # homectl - NixOS/Darwin-aware Home Manager deployment helper
         # See plan.md for design. Uses NIX_HOME_MANAGER_CONFIGS_DIR and /etc/nixos-host-info (when present).
         #
-        # This is the packaged version (inlined in flake.nix).
-        # The file bin/homectl is the direct-execution / development copy — keep them roughly in sync.
+        # This is the direct-execution / development copy.
+        # The version that ends up in PATH (via home.packages) and via `nix run .#homectl`
+        # is inlined as a string literal inside flake.nix (homectlScript). This completely
+        # avoids any flake source-tree / builtins.readFile dependency on this file, which
+        # was the source of the "opening file ...-source/bin/homectl" errors during
+        # home-manager-generation / checkFilesChanged / darwin fonts activation.
+        #
+        # When changing behavior, update both for convenience (direct runs here, packaged
+        # version from the inlined string after the next switch).
         set -euo pipefail
 
         print_usage() {
           cat <<'EOF'
-Usage: homectl {switch|info|generations|target|pull} [args...]
+        Usage: homectl [--fallback] [--target NAME] {switch|info|generations|target|pull} [args...]
 
-  switch [...]   Deploy latest from the home-manager flake (NIX_HOME_MANAGER_CONFIGS_DIR) using auto-detected target
-                 (passes extra args to home-manager switch)
-  info           Show current/detected flake dir, target, host hints, last switched
-  generations    List generations (wraps home-manager generations)
-  target         Print just the auto-detected target (or error + list)
-  pull           git pull origin master in the nix-home-manager repo (NIX_HOME_MANAGER_CONFIGS_DIR)
+          switch [...]   Deploy the detected homeConfiguration
+                         (remaining args are passed to home-manager switch)
+          info           Show detected flake dir, target, host hints, last switched
+          generations    List generations (wraps home-manager generations)
+          target         Print just the detected target (or error + list)
+          pull           git pull origin master in the nix-home-manager repo (NIX_HOME_MANAGER_CONFIGS_DIR)
 
-Detects using /etc/nixos-host-info (if present) + hostname + uname.
-Highest priority: explicit flake_target (or FLAKE_TARGET) from host-info if it matches a target.
-Then exact hostname match in homeConfigurations.
-Falls back to desktop/role + OS logic (linux-x86-desktop / linux-x86).
-On darwin we now default to osx-intel (desktop apps) for typical laptops;
-darwin-intel (minimal) is legacy and only selected via explicit match or FLAKE_TARGET.
-EOF
+          --target NAME  Use this homeConfiguration. Unknown names fail; they are not guessed past.
+          --fallback     Opt in when detection finds nothing. Headless Linux then selects
+                         linux-x86 and prints a warning. HOMECTL_FALLBACK=1 is the same switch.
+                         Does not override a target that already resolved.
+
+        Detection uses /etc/nixos-host-info (if present) + hostname + uname, in order:
+          1. --target
+          2. FLAKE_TARGET, only when it also names a homeConfiguration
+             (nixctl uses FLAKE_TARGET as the NixOS attr; pleiades matches both)
+          3. exact hostname match
+          4. Darwin → osx-intel (darwin-intel is explicit-only)
+          5. graphical desktop_environment → linux-x86-desktop
+          6. role=server → linux-x86
+        No match fails the switch. That is a missing host declaration, not a guess:
+        declare my.host.role in nixos-configs, pass --target, or pass --fallback.
+        linux-x86-docker is explicit-only.
+        EOF
         }
 
         FLAKE_DIR="''${NIX_HOME_MANAGER_CONFIGS_DIR:-$HOME/src/nix-home-manager}"
@@ -116,13 +133,11 @@ EOF
           is_darwin=true
         fi
 
-        target=""
-
         has_target() {
           local t="$1"
           nix eval --json "$FLAKE_DIR#homeConfigurations" \
             --apply "attrs: builtins.hasAttr \"$t\" attrs" \
-            --no-update-lock-file 2>/dev/null | grep -q true
+            --no-update-lock-file 2>/dev/null | grep -qx true
         }
 
         list_targets() {
@@ -131,12 +146,68 @@ EOF
             --no-update-lock-file 2>/dev/null | tr -d '[]"' | tr ',' '\n' | sed 's/ //g' | sort
         }
 
-        # Explicit FLAKE_TARGET (or flake_target) from /etc/nixos-host-info takes highest priority.
-        # This allows the nixos-configs (or equivalent) side to declare the exact homeConfiguration
-        # attr to use for this machine.
-        if [[ -n "$flake_target" ]] && has_target "$flake_target"; then
+        # Flags may appear before or after the subcommand. They are homectl's, not
+        # home-manager's. `--` keeps the rest for the subcommand.
+        use_fallback=false
+        case "''${HOMECTL_FALLBACK:-}" in
+          1|true|TRUE|yes|YES) use_fallback=true ;;
+        esac
+        explicit_target=""
+        positional=()
+        while [[ $# -gt 0 ]]; do
+          case "$1" in
+            --fallback)
+              use_fallback=true
+              shift
+              ;;
+            --target)
+              if [[ $# -lt 2 || -z "''${2:-}" ]]; then
+                echo "homectl: --target needs a homeConfiguration name" >&2
+                exit 1
+              fi
+              explicit_target="$2"
+              shift 2
+              ;;
+            --target=*)
+              explicit_target="''${1#*=}"
+              if [[ -z "$explicit_target" ]]; then
+                echo "homectl: --target needs a homeConfiguration name" >&2
+                exit 1
+              fi
+              shift
+              ;;
+            --)
+              shift
+              positional+=("$@")
+              break
+              ;;
+            *)
+              positional+=("$1")
+              shift
+              ;;
+          esac
+        done
+        if (( ''${#positional[@]} )); then
+          set -- "''${positional[@]}"
+        else
+          set --
+        fi
+
+        target=""
+        used_fallback=false
+        explicit_miss=false
+
+        # --target wins. FLAKE_TARGET is the NixOS flake attr for nixctl and is
+        # only accepted here when it also names a homeConfiguration (pleiades).
+        # role=server is the declared headless mapping. An unset role is not guessed.
+        if [[ -n "$explicit_target" ]]; then
+          if has_target "$explicit_target"; then
+            target="$explicit_target"
+          else
+            explicit_miss=true
+          fi
+        elif [[ -n "$flake_target" ]] && has_target "$flake_target"; then
           target="$flake_target"
-        # 1. Hostname match (cross platform, most specific)
         elif has_target "$hostname"; then
           target="$hostname"
         elif $is_darwin; then
@@ -155,9 +226,54 @@ EOF
           target="linux-x86-desktop"
         elif [[ "$role" == "server" ]]; then
           target="linux-x86"
-        else
-          target=""
+        elif [[ "$use_fallback" == true && "$explicit_miss" == false && "$(uname -s)" == "Linux" ]]; then
+          # Opt-in only. Headless Linux (no desktop, role unset) selects the CLI
+          # profile. linux-x86-docker stays explicit-only.
+          target="linux-x86"
+          used_fallback=true
         fi
+
+        explain_unresolved() {
+          if [[ "$explicit_miss" == true ]]; then
+            echo "homectl: --target '$explicit_target' is not a homeConfiguration." >&2
+          elif [[ ! -f "$HOST_INFO_FILE" ]]; then
+            echo "homectl: $HOST_INFO_FILE is missing, so ROLE is unset." >&2
+            echo "homectl: an unresolved target means this host did not declare how it is used." >&2
+          elif [[ -z "$role" ]]; then
+            echo "homectl: $HOST_INFO_FILE has no ROLE." >&2
+            echo "homectl: an unresolved target means this host did not declare how it is used." >&2
+          else
+            echo "homectl: role='$role' is set, but it did not select a homeConfiguration." >&2
+          fi
+          echo "Fix:" >&2
+          echo "  - declare my.host.role in nixos-configs (server for a headless host), rebuild, and re-run" >&2
+          echo "  - or pass an explicit target:  homectl switch --target linux-x86" >&2
+          echo "  - or opt into the headless default for this run only:  homectl switch --fallback" >&2
+          echo "    (HOMECTL_FALLBACK=1 is the same switch)" >&2
+        }
+
+        print_no_target() {
+          echo "homectl: no matching home-manager target found" >&2
+          echo "  hostname=$hostname" >&2
+          echo "  flake_target=''${flake_target:-}" >&2
+          echo "  desktop_environment=$desktop_environment" >&2
+          echo "  role=''${role:-}" >&2
+          echo "  os=$(uname -s)" >&2
+          echo "  flake=$FLAKE_DIR" >&2
+          explain_unresolved
+          echo "Available targets:" >&2
+          list_targets >&2
+          exit 1
+        }
+
+        warn_fallback() {
+          echo "homectl: warning: no resolvable target; --fallback selected '$target'" >&2
+          if [[ ! -f "$HOST_INFO_FILE" ]]; then
+            echo "homectl: warning: $HOST_INFO_FILE is missing (no ROLE). Declare my.host.role in nixos-configs." >&2
+          elif [[ -z "$role" ]]; then
+            echo "homectl: warning: $HOST_INFO_FILE has no ROLE. Declare my.host.role in nixos-configs." >&2
+          fi
+        }
 
         # State for "current implemented"
         STATE_DIR="''${XDG_STATE_HOME:-$HOME/.local/state}/homectl"
@@ -174,33 +290,36 @@ EOF
         case "$cmd" in
           switch)
             if [[ -z "$target" ]]; then
-              echo "homectl: no matching home-manager target found" >&2
-              echo "  hostname=$hostname" >&2
-              echo "  flake_target=''${flake_target:-}" >&2
-              echo "  desktop_environment=$desktop_environment" >&2
-              echo "  role=$role" >&2
-              echo "  os=$(uname -s)" >&2
-              echo "  flake=$FLAKE_DIR" >&2
-              echo "Available targets:" >&2
-              list_targets >&2
-              exit 1
+              print_no_target
             fi
-            echo "homectl: using target '$target' (from flake_target / hostname / role/desktop + os logic)"
+            if [[ "$used_fallback" == true ]]; then
+              warn_fallback
+            fi
+            echo "homectl: using target '$target'"
             mkdir -p "$STATE_DIR"
             echo "$target" > "$STATE_TARGET"
             exec home-manager switch --flake "$FLAKE_DIR#$target" "$@"
             ;;
           info)
+            if [[ "$used_fallback" == true ]]; then
+              warn_fallback
+            fi
             echo "flake_dir: $FLAKE_DIR"
             echo "detected_target: ''${target:-<none>}"
             echo "hostname: $hostname"
             echo "flake_target: ''${flake_target:-}"
             echo "desktop_environment: $desktop_environment"
-            echo "role: $role"
+            echo "role: ''${role:-}"
             echo "os: $(uname -s)"
+            echo "fallback: $used_fallback"
+            if [[ -z "$target" ]]; then
+              explain_unresolved
+            fi
             if [[ -f "$HOST_INFO_FILE" ]]; then
               echo "host_info:"
               cat "$HOST_INFO_FILE"
+            else
+              echo "host_info: missing ($HOST_INFO_FILE)"
             fi
             if [[ -f "$STATE_TARGET" ]]; then
               echo "last_switched_target: $(cat "$STATE_TARGET")"
@@ -211,16 +330,16 @@ EOF
             ;;
           target)
             if [[ -z "$target" ]]; then
-              echo "homectl: no target matched (see 'homectl info')" >&2
-              echo "Available targets:"
-              list_targets
-              exit 1
+              print_no_target
+            fi
+            if [[ "$used_fallback" == true ]]; then
+              warn_fallback
             fi
             echo "$target"
             ;;
           pull)
-            echo "homectl: git pull origin master in ''${FLAKE_DIR}"
-            (cd "''${FLAKE_DIR}" && git pull origin master "$@")
+            echo "homectl: git pull origin master in $FLAKE_DIR"
+            (cd "$FLAKE_DIR" && git pull origin master "$@")
             ;;
           *)
             echo "homectl: unknown command '$cmd'" >&2
@@ -228,6 +347,7 @@ EOF
             exit 1
             ;;
         esac
+
       '';
 
       # homectl packages (defined early so we can pass to home configs for PATH installation)
